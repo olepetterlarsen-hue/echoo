@@ -185,6 +185,14 @@ const styles = StyleSheet.create({
     color: TEXT_DARK,
     lineHeight: 1.35,
   },
+  // Uten flex: brukes når etiketten står i en kolonne. flex: 1 der presser
+  // høyden til null, så teksten under tegnes oppå overskriften.
+  questionLabelBlock: {
+    fontSize: 9,
+    fontWeight: 700,
+    color: TEXT_DARK,
+    lineHeight: 1.35,
+  },
   questionDescription: {
     fontSize: 8,
     color: TEXT_MUTED,
@@ -974,7 +982,7 @@ function RenderField({
       <View>
         <View style={styles.questionRow} wrap={false}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.questionLabel}>
+            <Text style={styles.questionLabelBlock}>
               {qNumber} {field.label}
             </Text>
             <View style={styles.radioBlock}>
@@ -1017,7 +1025,7 @@ function RenderField({
   if (field.kind === "textarea") {
     return (
       <View wrap>
-        <Text style={styles.questionLabel}>
+        <Text style={styles.questionLabelBlock}>
           {qNumber} {field.label}
         </Text>
         <Text style={styles.questionAnswerLabel}>Besvarelse</Text>
@@ -1162,7 +1170,7 @@ function RiskAssessmentBlock({
           <View key={item.key} wrap={false} style={{ marginTop: 8 }}>
             <View style={styles.questionRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.questionLabel}>
+                <Text style={styles.questionLabelBlock}>
                   {qNumberBase}.{idx + 1} {item.label}
                 </Text>
                 {item.description && (
