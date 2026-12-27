@@ -55,6 +55,37 @@ async function nextVersion(
   return (data?.[0]?.version ?? 0) + 1;
 }
 
+// B4/F-15: bildevedlegg lastes ned server-side og bakes inn i PDF-en. Brukes
+// både ved hovedsignering og når en deltaker signerer etterpå — uten det siste
+// forsvant bildene fra den arkiverte PDF-en. Nye vedlegg etter signering
+// avvises av uploadAttachment, så settet er det samme begge ganger.
+async function loadAttachments(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  documentId: string,
+) {
+  const { data: attachmentRows } = await supabase
+    .from("document_attachments")
+    .select("storage_path, filename, taken_at, created_at")
+    .eq("document_id", documentId)
+    .order("created_at");
+  return (
+    await Promise.all(
+      (attachmentRows ?? []).map(async (a) => {
+        const { data: file } = await supabase.storage
+          .from("document-attachments")
+          .download(a.storage_path);
+        if (!file) return null;
+        const buf = Buffer.from(await file.arrayBuffer());
+        return {
+          dataUrl: `data:${file.type || "image/jpeg"};base64,${buf.toString("base64")}`,
+          filename: a.filename,
+          date: a.taken_at ?? a.created_at,
+        };
+      }),
+    )
+  ).filter((a): a is NonNullable<typeof a> => a !== null);
+}
+
 export async function saveDraft(input: SaveInput): Promise<{
   error?: string;
   documentId?: string;
@@ -233,32 +264,7 @@ export async function signDocument(input: SaveInput): Promise<{
     };
   });
 
-  // B4/F-15: bildevedlegg — lastes ned server-side og bakes inn i PDF-en som
-  // et eget kapittel. Vedleggene låses sammen med dokumentet i og med at de
-  // hentes HER, på signeringstidspunktet — nye vedlegg etter signering
-  // vises aldri i den signerte PDF-en (uploadAttachment avviser dem uansett
-  // siden status er "signert" da).
-  const { data: attachmentRows } = await supabase
-    .from("document_attachments")
-    .select("storage_path, filename, taken_at, created_at")
-    .eq("document_id", documentId!)
-    .order("created_at");
-  const attachments = (
-    await Promise.all(
-      (attachmentRows ?? []).map(async (a) => {
-        const { data: file } = await supabase.storage
-          .from("document-attachments")
-          .download(a.storage_path);
-        if (!file) return null;
-        const buf = Buffer.from(await file.arrayBuffer());
-        return {
-          dataUrl: `data:${file.type || "image/jpeg"};base64,${buf.toString("base64")}`,
-          filename: a.filename,
-          date: a.taken_at ?? a.created_at,
-        };
-      }),
-    )
-  ).filter((a): a is NonNullable<typeof a> => a !== null);
+  const attachments = await loadAttachments(supabase, documentId!);
 
   // Generer PDF
   const settings = await getAppSettings();
@@ -292,6 +298,8 @@ export async function signDocument(input: SaveInput): Promise<{
     .from("documents")
     .upload(pdfPath, pdfBuffer, {
       contentType: "application/pdf",
+      // PDF-en skrives på nytt ved deltakersignering — ikke server gammel kopi.
+      cacheControl: "0",
       upsert: true,
     });
   if (uploadError) return { error: `${t("proj_doc_err_pdf_upload")} ${uploadError.message}` };
@@ -591,6 +599,7 @@ export async function signAsParticipant(input: {
           project: docProject,
           signer: docSigner,
           settings,
+          attachments: await loadAttachments(supabase, doc.id),
           participants: (allParts ?? []).map((row) => {
             const p = row.profile as unknown as {
               full_name: string | null;
@@ -607,6 +616,7 @@ export async function signAsParticipant(input: {
           .from("documents")
           .upload(doc.pdf_path, pdfBuffer, {
             contentType: "application/pdf",
+            cacheControl: "0",
             upsert: true,
           });
       }
